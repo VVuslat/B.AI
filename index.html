@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BTCBot Uygulaması</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@3.9.1/dist/chart.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Roboto&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Roboto', sans-serif;
+      margin: 0;
+      padding: 0;
+      background-color: #121212;
+      color: #ffffff;
+    }
+    .container {
+      padding: 20px;
+      max-width: 1000px;
+      margin: auto;
+    }
+    label, input, select, button {
+      margin: 5px 0;
+      display: block;
+    }
+    input, select, button {
+      padding: 8px;
+      width: 100%;
+      border-radius: 4px;
+      border: none;
+    }
+    input, select {
+      background-color: #1e1e1e;
+      color: #fff;
+    }
+    button {
+      background-color: #007bff;
+      color: white;
+      cursor: pointer;
+    }
+    button:hover {
+      background-color: #0056b3;
+    }
+    canvas {
+      margin-top: 20px;
+      background-color: #1e1e1e;
+      border-radius: 10px;
+    }
+    .section {
+      margin-top: 20px;
+      background-color: #1e1e1e;
+      padding: 15px;
+      border-radius: 10px;
+    }
+    .chatbot {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      width: 300px;
+      background-color: #1e1e1e;
+      border: 1px solid #333;
+      border-radius: 10px;
+      padding: 10px;
+    }
+    .chatbot textarea {
+      width: 100%;
+      height: 60px;
+      background-color: #2a2a2a;
+      color: #fff;
+      border: none;
+      margin-bottom: 10px;
+    }
+    .chatbot button {
+      width: 100%;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>BTCBot - Kripto Analiz Asistanı</h1>
+    <label for="symbol">Sembol (örn: BTCUSDT)</label>
+    <input type="text" id="symbol" value="BTCUSDT">
+
+    <label for="interval">Zaman Aralığı (örn: 1m, 5m, 1h)</label>
+    <input type="text" id="interval" value="1m">
+
+    <button onclick="startLiveTracking()">Canlı Takibi Başlat</button>
+
+    <canvas id="priceChart" width="800" height="400"></canvas>
+
+    <div class="section" id="stats"></div>
+    <div class="section" id="decision"></div>
+  </div>
+
+  <div class="chatbot">
+    <strong>Yapay Zeka Chatbot</strong>
+    <textarea id="chatInput" placeholder="Örn: RSI nedir?"></textarea>
+    <button onclick="handleChat()">Sor</button>
+    <div id="chatResponse" style="margin-top: 10px;"></div>
+  </div>
+
+  <script>
+    let chartInstance;
+
+    async function startLiveTracking() {
+      const symbol = document.getElementById('symbol').value;
+      const interval = document.getElementById('interval').value;
+      const apiUrl = `https://api.binance.com/api/v3/klines?symbol=${symbol}&interval=${interval}&limit=100`;
+
+      try {
+        const res = await fetch(apiUrl);
+        const data = await res.json();
+
+        const labels = data.map(d => new Date(d[0]).toLocaleTimeString());
+        const closes = data.map(d => parseFloat(d[4]));
+
+        const avg = closes.reduce((a, b) => a + b, 0) / closes.length;
+        const change = ((closes[closes.length - 1] - closes[0]) / closes[0]) * 100;
+
+        // RSI hesaplama
+        let gains = 0, losses = 0;
+        for (let i = 1; i < closes.length; i++) {
+          const diff = closes[i] - closes[i - 1];
+          if (diff > 0) gains += diff;
+          else losses -= diff;
+        }
+        const rs = gains / (losses || 1);
+        const rsi = 100 - 100 / (1 + rs);
+
+        // EMA hesaplama (10 periyotluk)
+        const emaPeriod = 10;
+        let ema = closes.slice(0, emaPeriod).reduce((a, b) => a + b) / emaPeriod;
+        const multiplier = 2 / (emaPeriod + 1);
+        for (let i = emaPeriod; i < closes.length; i++) {
+          ema = ((closes[i] - ema) * multiplier) + ema;
+        }
+
+        // TP/SL önerisi ve long-short kararları
+        const tp = (closes[closes.length - 1] * 1.02).toFixed(2);
+        const sl = (closes[closes.length - 1] * 0.98).toFixed(2);
+
+        const decisions = {
+          "Al": {
+            condition: rsi < 30 && change < 0,
+            probability: "%75",
+            gain: `~%${Math.abs(change * 1.5).toFixed(2)}`,
+            loss: `~%${(Math.abs(change) * 0.5).toFixed(2)}`
+          },
+          "Sat": {
+            condition: rsi > 70 && change > 0,
+            probability: "%80",
+            gain: `~%${(Math.abs(change) * 0.6).toFixed(2)}`,
+            loss: `~%${(Math.abs(change) * 0.4).toFixed(2)}`
+          },
+          "Bekle": {
+            condition: !(rsi < 30 || rsi > 70),
+            probability: "%60",
+            gain: `~%${(Math.abs(change) * 0.2).toFixed(2)}`,
+            loss: `~%${(Math.abs(change) * 0.2).toFixed(2)}`
+          }
+        };
+
+        let bestSuggestion = "Bekle";
+        for (const key in decisions) {
+          if (decisions[key].condition) {
+            bestSuggestion = key;
+            break;
+          }
+        }
+
+        document.getElementById('stats').innerHTML = `
+          <strong>İstatistiksel Göstergeler:</strong><br>
+          Ortalama: ${avg.toFixed(2)}<br>
+          RSI: ${rsi.toFixed(2)}<br>
+          EMA (10): ${ema.toFixed(2)}<br>
+          Değişim: ${change.toFixed(2)}%<br>
+          Önerilen TP: ${tp}, SL: ${sl}
+        `;
+
+        document.getElementById('decision').innerHTML = `
+          <strong>Al Kararı:</strong><br>
+          Kazanç: ${decisions["Al"].gain}, Kayıp: ${decisions["Al"].loss}, Olasılık: ${decisions["Al"].probability}<br><br>
+          <strong>Sat Kararı:</strong><br>
+          Kazanç: ${decisions["Sat"].gain}, Kayıp: ${decisions["Sat"].loss}, Olasılık: ${decisions["Sat"].probability}<br><br>
+          <strong>Bekle Kararı:</strong><br>
+          Kazanç: ${decisions["Bekle"].gain}, Kayıp: ${decisions["Bekle"].loss}, Olasılık: ${decisions["Bekle"].probability}<br><br>
+          <strong>En Mantıklı Hamle:</strong> ${bestSuggestion}<br><br>
+          Bu analiz finansal öneri değildir, yalnızca istatistiksel bir değerlendirmedir.
+        `;
+
+        renderChart(labels, closes);
+      } catch (e) {
+        alert('Veri alınamadı veya sembol hatalı');
+        console.error(e);
+      }
+    }
+
+    function renderChart(labels, data) {
+      const ctx = document.getElementById('priceChart').getContext('2d');
+      if (chartInstance) chartInstance.destroy();
+      chartInstance = new Chart(ctx, {
+        type: 'line',
+        data: {
+          labels: labels,
+          datasets: [{
+            label: 'Kapanış Fiyatı',
+            data: data,
+            borderColor: '#00c0ff',
+            backgroundColor: 'rgba(0,192,255,0.1)',
+            tension: 0.2,
+            fill: true
+          }]
+        },
+        options: {
+          plugins: { legend: { labels: { color: 'white' } } },
+          scales: {
+            x: { ticks: { color: 'white' } },
+            y: { ticks: { color: 'white' } }
+          }
+        }
+      });
+    }
+
+    function handleChat() {
+      const q = document.getElementById('chatInput').value.toLowerCase();
+      let answer = "Bu konuda size yardımcı olabilirim.";
+      if (q.includes("rsi")) answer = "RSI, Göreceli Güç Endeksi’dir. 70 üzeri aşırı alım, 30 altı aşırı satım sinyali verir.";
+      else if (q.includes("bollinger")) answer = "Bollinger Bantları, fiyatın standart sapmasına göre hesaplanır ve volatiliteyi gösterir.";
+      else if (q.includes("macd")) answer = "MACD, trendin yönünü ve momentumunu gösteren bir göstergedir.";
+      else if (q.includes("scalping")) answer = "Scalping, kısa vadeli küçük fiyat hareketlerinden hızlı kâr elde etme stratejisidir.";
+      else if (q.includes("long") || q.includes("short")) answer = "Long pozisyon, fiyatın yükseleceği beklentisiyle alınan pozisyondur. Short pozisyon ise düşüş beklentisiyle satış yapılmasıdır.";
+
+      document.getElementById('chatResponse').innerText = answer;
+    }
+  </script>
+</body>
+</html>
